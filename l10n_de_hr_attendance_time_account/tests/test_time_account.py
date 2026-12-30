@@ -642,6 +642,41 @@ class TestTimeAccount(TransactionCase):
         self.assertIn("2.50", self.employee.time_account_warning)
         self.assertTrue(self.employee.activity_ids)
 
+    def test_responsible_is_not_the_employee(self):
+        user = new_test_user(self.env, login="time_account_own")
+        self.employee.write({"user_id": user.id, "hr_responsible_id": self.manager.id})
+        self.employee.attendance_manager_id = user
+        self.assertEqual(self.employee._time_account_responsible(), self.manager)
+        approver = new_test_user(
+            self.env,
+            login="time_account_approver",
+            groups="hr_attendance.group_hr_attendance_officer",
+        )
+        self.employee.attendance_manager_id = approver
+        self.assertEqual(self.employee._time_account_responsible(), approver)
+
+    def test_warning_in_the_language_of_the_responsible(self):
+        self.env["res.lang"]._activate_lang("de_DE")
+        self.env["ir.module.module"]._load_module_terms(
+            ["l10n_de_hr_attendance_time_account"], ["de_DE"]
+        )
+        self.manager.lang = "de_DE"
+        self.employee.hr_responsible_id = self.manager
+        self._book(day(0), 2.5)
+        self.env["hr.employee.departure"].create(
+            {
+                "employee_id": self.employee.id,
+                "departure_reason_id": self.env["hr.departure.reason"]
+                .search([], limit=1)
+                .id,
+                "dismissal_date": day(40),
+            }
+        )
+        with freeze_time(TODAY):
+            self.employee.with_context(lang=None)._time_account_monitor()
+        self.assertIn("scheidet", self.employee.time_account_warning)
+        self.assertEqual(self.employee.activity_ids.user_id, self.manager)
+
     def test_milog_half_of_the_agreed_time(self):
         part_time = self._calendar("8 hours", [0, 1], [(8, 12)])
         self.employee.write(

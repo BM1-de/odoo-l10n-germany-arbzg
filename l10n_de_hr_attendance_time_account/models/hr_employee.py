@@ -684,7 +684,11 @@ class HrEmployee(models.Model):
         agreed monthly working time. Independent of that: an employee who leaves
         should not leave with a balance.
         """
-        for employee in self.sudo():
+        for record in self.sudo():
+            employee = record.with_context(
+                lang=record._time_account_responsible().lang or self.env.lang
+            )
+            env = employee.env
             today = employee._time_account_today()
             warnings = []
             due_date = False
@@ -698,14 +702,12 @@ class HrEmployee(models.Model):
                     due_hours = months[oldest]
                     if due_date <= today + timedelta(days=MILOG_NOTICE_DAYS):
                         warnings.append(
-                            self.env._(
+                            env._(
                                 "§ 2 (2) MiLoG: %(hours).2f plus hours from %(month)s "
                                 "must be compensated by %(date)s.",
                                 hours=due_hours,
-                                month=format_date(
-                                    self.env, oldest, date_format="MM/yyyy"
-                                ),
-                                date=format_date(self.env, due_date),
+                                month=format_date(env, oldest, date_format="MM/yyyy"),
+                                date=format_date(env, due_date),
                             )
                         )
                 warnings += employee._time_account_monthly_share_warnings(today)
@@ -715,12 +717,12 @@ class HrEmployee(models.Model):
             balance = employee._time_account_balance_at(today)
             if departure_date and round(balance, 2):
                 warnings.append(
-                    self.env._(
+                    env._(
                         "The employee leaves on %(date)s with a balance of "
                         "%(hours).2f hours. § 2 (2) MiLoG: compensate it in the "
                         "calendar month after the end of the employment at the "
                         "latest.",
-                        date=format_date(self.env, departure_date),
+                        date=format_date(env, departure_date),
                         hours=balance,
                     )
                 )
@@ -781,17 +783,27 @@ class HrEmployee(models.Model):
                 )
         return warnings
 
-    def _time_account_notify(self, text):
-        """Schedule an activity for the person responsible for the employee.
+    def _time_account_responsible(self):
+        """The person who is told about the account of the employee.
 
         That is the attendance approver, or else the HR responsible of the
-        contract version, which Odoo always sets.
+        contract version, which Odoo always sets. Employees who approve their own
+        attendances are not told themselves.
         """
+        self.ensure_one()
+        employee = self.sudo()
+        approver = employee.attendance_manager_id
+        if approver and approver != employee.user_id:
+            return approver
+        return employee.hr_responsible_id
+
+    def _time_account_notify(self, text):
+        """Schedule an activity for the person responsible for the employee."""
         self.ensure_one()
         employee = self.sudo()
         employee.activity_schedule(
             "l10n_de_hr_attendance_time_account.mail_activity_type_time_account",
-            user_id=(employee.attendance_manager_id or employee.hr_responsible_id).id,
+            user_id=employee._time_account_responsible().id,
             note=Markup("<br/>").join(text.split("\n")),
         )
 
