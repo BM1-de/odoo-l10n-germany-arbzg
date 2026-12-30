@@ -350,7 +350,9 @@ class HrAttendance(models.Model):
         """Post ``text`` on this attendance and notify the employee's user."""
         self.ensure_one()
         partner = self.employee_id.user_id.partner_id
-        self.message_post(
+        # The user who saves the attendance is not the author: without the context,
+        # Odoo lets them follow it, and creating the attendance does so once more.
+        self.with_context(mail_post_autofollow_author_skip=True).message_post(
             body=Markup("<p>%s</p>") % text,
             message_type="comment",
             subtype_xmlid="mail.mt_comment" if partner else "mail.mt_note",

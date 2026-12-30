@@ -472,6 +472,46 @@ class TestArbzg(TransactionCase):
         )
         self.assertEqual(activity.user_id, approver)
 
+    def test_whole_day_recorded_by_the_employee(self):
+        # the user who creates a record follows it, the message must not add them first
+        self.user.group_ids += self.env.ref("hr_attendance.group_hr_attendance_own")
+        self.Attendance.with_user(self.user).create(
+            {
+                "employee_id": self.employee.id,
+                "check_in": at(7),
+                "check_out": at(18, 30),
+            }
+        )
+        first = self.day()[0]
+        self.assertTrue(first.arbzg_max_notified)
+        self.assertIn("10:45 hours of work", self.bodies(first))
+        self.assertEqual(first.message_partner_ids, self.user.partner_id)
+
+    def test_missing_break_recorded_by_the_employee(self):
+        self.company.arbzg_break_mode = "notify"
+        self.user.group_ids += self.env.ref("hr_attendance.group_hr_attendance_own")
+        self.Attendance.with_user(self.user).create(
+            {
+                "employee_id": self.employee.id,
+                "check_in": at(8),
+                "check_out": at(16),
+            }
+        )
+        attendance = self.day()
+        self.assertEqual(attendance.arbzg_missing_break, 30)
+        self.assertEqual(attendance.message_partner_ids, self.user.partner_id)
+
+    def test_correction_by_someone_else_adds_no_follower(self):
+        officer = new_test_user(
+            self.env,
+            login="arbzg_officer",
+            groups="hr_attendance.group_hr_attendance_manager",
+        )
+        attendance = self.attend(at(7), at(12))
+        attendance.with_user(officer).write({"check_out": at(18, 30)})
+        self.assertTrue(attendance.arbzg_max_notified)
+        self.assertNotIn(officer.partner_id, attendance.message_partner_ids)
+
     # ------------------------------------------------------------------
     # forgotten check-out
     # ------------------------------------------------------------------
